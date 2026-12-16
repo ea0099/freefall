@@ -487,14 +487,14 @@ namespace Freefall
         }
         protected override void OnShown(EventArgs e)
         {
-            base.OnShown(e);
             Dock2Corner();
-            askText.MaximumSize = new Size(ask.ClientSize.Width - ask.Padding.Horizontal, 0);
+            askText.MaximumSize = new Size(log.Width - ask.Padding.Horizontal - 8, 0);
             Say("Type a task, or hold Ctrl+Alt+Space and say it. Esc twice stops everything.", Look.Soft);
             tick.Start();
             if (fakeProvider != null || settings.Ready) StartBrain();
             else { SetStatus("Add an AI key to begin"); if (OnState == null) OpenSettings(); }
             input.Focus();
+            base.OnShown(e);
         }
         void Dock2Corner()
         {

@@ -64,11 +64,9 @@ fn lines(child: &mut Child) -> Receiver<String> {
 }
 
 /// The real brain with the scripted fake model, reading its replies from `script`.
-fn brain(script: &PathBuf) -> Option<(Proc, String)> {
-    let Ok(python) = std::env::var("FREEFALL_PYTHON") else {
-        eprintln!("skipped: set FREEFALL_PYTHON to a Python with the brain installed");
-        return None;
-    };
+fn brain(script: &PathBuf) -> (Proc, String) {
+    // Only called when the end-to-end tests are on: a skip here would look like a pass.
+    let python = std::env::var("FREEFALL_PYTHON").expect("set FREEFALL_PYTHON to a Python with the brain installed");
     let root = repo();
     let data = root.join(".scratch").join("fake-brain-windows");
     std::fs::create_dir_all(&data).unwrap();
@@ -96,7 +94,7 @@ fn brain(script: &PathBuf) -> Option<(Proc, String)> {
         .strip_prefix("PORT ")
         .unwrap_or_else(|| panic!("fake brain said {line:?}"))
         .to_string();
-    Some((Proc(child), format!("ws://127.0.0.1:{port}/v1/session")))
+    (Proc(child), format!("ws://127.0.0.1:{port}/v1/session"))
 }
 
 struct Fixture {
@@ -187,7 +185,7 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     let script = repo().join(".scratch").join("windows-e2e-script.txt");
     std::fs::create_dir_all(script.parent().unwrap()).unwrap();
     std::fs::write(&script, "done \"nothing yet\"\n").unwrap();
-    let Some((_brain, url)) = brain(&script) else { return };
+    let (_brain, url) = brain(&script);
     win::init().unwrap();
     let fx = fixture();
 
@@ -442,7 +440,7 @@ fn the_app_session_drives_the_real_mouse_and_keyboard() {
         "click 340 145\ntype \"typed by drive\"\nclick 290 247\ndone \"ok\"\n",
     )
     .unwrap();
-    let Some((_brain, url)) = brain(&script) else { return };
+    let (_brain, url) = brain(&script);
     let fx = fixture();
     let mut client = Command::new(env!("CARGO_BIN_EXE_freefall-windows"))
         .args(["--app", "--mode", "drive", "--drive-consent", "--brain", &url])
