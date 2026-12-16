@@ -424,3 +424,73 @@ fn drive_holds_are_tracked_released_and_kept_on_the_target() {
     );
     assert!(b.input.held().is_empty(), "nothing went down");
 }
+
+/// What Freefall.exe does in drive mode: the binary with `--app`, full screen,
+/// real mouse and keyboard. The scripted planner clicks into the Name field,
+/// types, and clicks the button; the test answers confirmations like the user.
+#[test]
+fn the_app_session_drives_the_real_mouse_and_keyboard() {
+    if !enabled() {
+        return;
+    }
+    let script = repo().join(".scratch").join("windows-e2e-drive.txt");
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    // Screen points: the fixture window is at 120,120 (src/bin/fixture.rs) and
+    // the runner's display is under 1920 wide, so frame pixels are the same.
+    std::fs::write(
+        &script,
+        "click 340 145\ntype \"typed by drive\"\nclick 290 247\ndone \"ok\"\n",
+    )
+    .unwrap();
+    let Some((_brain, url)) = brain(&script) else { return };
+    let fx = fixture();
+    let mut client = Command::new(env!("CARGO_BIN_EXE_freefall-windows"))
+        .args(["--app", "--mode", "drive", "--drive-consent", "--brain", &url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = lines(&mut client);
+    let mut client = Proc(client);
+    let mut send = |line: String| {
+        use std::io::Write;
+        writeln!(client.0.stdin.as_mut().unwrap(), "{line}").unwrap();
+    };
+    send(r#"{"do":"task","text":"fill in the name and press the button"}"#.into());
+    let mut seen = Vec::new();
+    loop {
+        let line = out
+            .recv_timeout(Duration::from_secs(40))
+            .unwrap_or_else(|e| panic!("{e}: {seen:#?}"));
+        seen.push(line.clone());
+        if let Some((_, rest)) = line.split_once(r#""event":"confirm","id":""#) {
+            let id = rest.split('"').next().unwrap();
+            send(format!(r#"{{"do":"confirm","id":"{id}","approved":true}}"#));
+        }
+        if line.contains(r#""state":"done""#) {
+            break;
+        }
+    }
+    assert!(!seen.iter().any(|l| l.contains(r#""event":"failed""#)), "{seen:#?}");
+    let pressed = fx
+        .out
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap_or_else(|e| panic!("no press ({e}): {seen:#?}"));
+    assert_eq!(pressed, "pressed name=typed by drive", "{seen:#?}");
+}
+
+#[test]
+fn open_starts_an_app_by_name() {
+    if !enabled() {
+        return;
+    }
+    win::init().unwrap();
+    let mut b = win::backends(None, false).unwrap();
+    b.input.open("Notepad").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while let Err(e) = win::find_target("notepad") {
+        assert!(Instant::now() < deadline, "{e}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let _ = Command::new("taskkill").args(["/IM", "notepad.exe", "/F"]).status();
+}
