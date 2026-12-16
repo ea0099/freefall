@@ -14,12 +14,17 @@ import sys
 from websockets.asyncio.server import serve
 
 from freefall.config import Config
-from freefall.server import Hub
+from freefall.server import Hub, take_owner_token
+from freefall.server.session import Session
 
 
 async def main(args) -> None:
+    if args.scripted_drive:
+        # Tests only, on a throwaway desktop: the product never lets a
+        # scripted model use the real mouse (Session.scripted_ok).
+        Session.scripted_ok = lambda self, mode: True
     cfg = Config(provider=args.provider, decider="fake", stt="fake:search", data_dir=args.data_dir)
-    hub = Hub(cfg)
+    hub = Hub(cfg, owner_token=take_owner_token())
     async with serve(hub.websocket, "127.0.0.1", 0, max_size=8 << 20, origins=[None]) as server:
         port = server.sockets[0].getsockname()[1]
         print(f"PORT {port}", flush=True)
@@ -30,4 +35,5 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--provider", default="fake:demo")
     ap.add_argument("--data-dir", required=True)
+    ap.add_argument("--scripted-drive", action="store_true")
     asyncio.run(main(ap.parse_args()))

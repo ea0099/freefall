@@ -27,6 +27,8 @@ pub struct ClientConfig {
     pub mode: Mode,
     pub scope: CaptureScope,
     pub drive_consent: bool,
+    /// The app's secret from starting the brain (`owner_token`).
+    pub owner_token: Option<String>,
     pub confirm: ConfirmPolicy,
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
@@ -40,6 +42,7 @@ impl ClientConfig {
             mode: Mode::DryRun,
             scope: CaptureScope::FullScreen { display: 1 },
             drive_consent: false,
+            owner_token: None,
             confirm: ConfirmPolicy::Deny,
             platform: platform_of(client_name).map(str::to_string),
         }
@@ -168,6 +171,7 @@ impl<T: Transport> Client<T> {
             target_app,
             capabilities,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
+            owner_token: self.cfg.owner_token.clone(),
             platform: self.cfg.platform.clone(),
         };
         self.send(ev::SESSION_CREATE, &create)?;

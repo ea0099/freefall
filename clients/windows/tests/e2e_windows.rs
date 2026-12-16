@@ -27,6 +27,7 @@ use freefall_client_core::{Client, ClientConfig};
 use freefall_windows::{CLIENT_NAME, win};
 
 const SECRET: &str = "fixture-secret-7f3a";
+const OWNER_TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
 fn enabled() -> bool {
     if std::env::var("FREEFALL_WINDOWS_E2E").as_deref() != Ok("1") {
@@ -64,7 +65,7 @@ fn lines(child: &mut Child) -> Receiver<String> {
 }
 
 /// The real brain with the scripted fake model, reading its replies from `script`.
-fn brain(script: &PathBuf) -> (Proc, String) {
+fn brain(script: &PathBuf, extra: &[&str]) -> (Proc, String) {
     // Only called when the end-to-end tests are on: a skip here would look like a pass.
     let python = std::env::var("FREEFALL_PYTHON").expect("set FREEFALL_PYTHON to a Python with the brain installed");
     let root = repo();
@@ -74,8 +75,10 @@ fn brain(script: &PathBuf) -> (Proc, String) {
         .arg(root.join("clients").join("scripts").join("fake_brain.py"))
         .args(["--provider", "fake:scripted", "--data-dir"])
         .arg(&data)
+        .args(extra)
         .current_dir(&root)
         .env("FREEFALL_FAKE_SCRIPT_FILE", script)
+        .env("FREEFALL_OWNER_TOKEN", OWNER_TOKEN)
         .env_remove("OPENAI_API_KEY")
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("GEMINI_API_KEY")
@@ -185,7 +188,7 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     let script = repo().join(".scratch").join("windows-e2e-script.txt");
     std::fs::create_dir_all(script.parent().unwrap()).unwrap();
     std::fs::write(&script, "done \"nothing yet\"\n").unwrap();
-    let (_brain, url) = brain(&script);
+    let (_brain, url) = brain(&script, &[]);
     win::init().unwrap();
     let fx = fixture();
 
@@ -440,10 +443,11 @@ fn the_app_session_drives_the_real_mouse_and_keyboard() {
         "click 340 145\ntype \"typed by drive\"\nclick 290 247\ndone \"ok\"\n",
     )
     .unwrap();
-    let (_brain, url) = brain(&script);
+    let (_brain, url) = brain(&script, &["--scripted-drive"]);
     let fx = fixture();
     let mut client = Command::new(env!("CARGO_BIN_EXE_freefall-windows"))
         .args(["--app", "--mode", "drive", "--drive-consent", "--brain", &url])
+        .env("FREEFALL_OWNER_TOKEN", OWNER_TOKEN)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

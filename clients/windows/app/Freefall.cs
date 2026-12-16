@@ -233,7 +233,7 @@ namespace Freefall
         readonly Process process;
         public string LastError = "";
 
-        public Child(Control ui, string file, string args, IDictionary<string, string> env, Action<string> line, Action<int> exited)
+        public Child(Control ui, string file, string args, Dictionary<string, string> env, Action<string> line, Action<int> exited)
         {
             var info = new ProcessStartInfo(file, args)
             {
@@ -241,7 +241,7 @@ namespace Freefall
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             };
-            if (env != null) foreach (var e in env) info.EnvironmentVariables[e.Key] = e.Value;
+            foreach (var e in env) info.EnvironmentVariables[e.Key] = e.Value;
             process = new Process { StartInfo = info };
             process.OutputDataReceived += (s, e) => { if (e.Data != null) Post(ui, () => line(e.Data)); };
             process.ErrorDataReceived += (s, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) LastError = e.Data.Trim(); };
@@ -413,6 +413,8 @@ namespace Freefall
         bool brainUp, busy, active, quitting, compact, talkByKey, saidTray;
         Size fullSize;
         string confirmId;
+        // The brain lets only the app that started it use drive mode; both children get this secret.
+        readonly string owner = NewToken();
         DateTime confirmEnds, idleSince = DateTime.Now, brainStarted;
         public Action<string> OnState; // --check only
 
@@ -536,7 +538,7 @@ namespace Freefall
             port = ((IPEndPoint)probe.LocalEndpoint).Port;
             probe.Stop();
             Provider p = Provider.Find(settings.Vendor);
-            var env = new Dictionary<string, string> { { "FREEFALL_EXIT_WITH_APP", "1" } };
+            var env = new Dictionary<string, string> { { "FREEFALL_EXIT_WITH_APP", "1" }, { "FREEFALL_OWNER_TOKEN", owner } };
             var sent = new List<string>();
             foreach (string name in settings.Keys.Keys)
             {
@@ -563,6 +565,12 @@ namespace Freefall
                 brain = started;
             }
             catch (System.ComponentModel.Win32Exception e) { Fail("Could not start Freefall's brain: " + e.Message); }
+        }
+        static string NewToken()
+        {
+            var bytes = new byte[32];
+            using (var random = RandomNumberGenerator.Create()) random.GetBytes(bytes);
+            return BitConverter.ToString(bytes).Replace("-", "");
         }
         /// One argument for the Windows command line.
         static string Quote(string s) { return "\"" + s.Replace("\"", "").TrimEnd('\\') + "\""; }
@@ -595,7 +603,7 @@ namespace Freefall
             bool killed = false;
             try
             {
-                started = new Child(this, Path.Combine(root, @"bin\freefall-windows.exe"), args, null, line =>
+                started = new Child(this, Path.Combine(root, @"bin\freefall-windows.exe"), args, new Dictionary<string, string> { { "FREEFALL_OWNER_TOKEN", owner } }, line =>
                 {
                     if (client != started) return;
                     var e = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(line);

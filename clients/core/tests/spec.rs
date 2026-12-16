@@ -96,6 +96,7 @@ fn client_payloads_fit_the_spec() {
             target_app: Some("FixtureApp".into()),
             capabilities: CAPABILITIES.iter().map(|c| c.to_string()).collect(),
             drive_consent: None,
+            owner_token: None, // taken out before validation, so not in the schema
             platform: Some("windows".into()),
         },
     );

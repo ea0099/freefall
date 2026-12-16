@@ -98,6 +98,8 @@ fn run_app(a: &Args, drive_consent: bool) -> Result<(), String> {
     };
     let mut cfg = runner::config(CLIENT_NAME, a, &backends, hooks.target)?;
     cfg.drive_consent = drive_consent;
+    // From the environment: other programs can read a command line.
+    cfg.owner_token = std::env::var("FREEFALL_OWNER_TOKEN").ok();
     app::run(
         cfg,
         &a.brain,
