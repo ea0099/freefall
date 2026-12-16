@@ -322,7 +322,7 @@ namespace Freefall
             Text = "Freefall settings";
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(430, 420);
+            ClientSize = new Size(430, 360);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -480,7 +480,7 @@ namespace Freefall
         {
             base.OnHandleCreated(e);
             // Keep this window out of the pictures the model gets (Windows 10 2004 and later).
-            Native.SetWindowDisplayAffinity(Handle, 0x11);
+            if (fakeProvider == null) Native.SetWindowDisplayAffinity(Handle, 0x11);
             Native.SendMessage(input.Handle, 0x1501, new IntPtr(1), "What should Freefall do?"); // EM_SETCUEBANNER
             if (!Native.RegisterHotKey(Handle, 1, 0x4003, 0x20)) // Ctrl+Alt+Space, no repeat
                 Say("Ctrl+Alt+Space is taken by another app. Use the Hold to talk button.", Look.Soft);
@@ -835,7 +835,13 @@ namespace Freefall
 
         public void Shot(string file)
         {
-            using (var bmp = new Bitmap(Width, Height)) { DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height)); bmp.Save(file, ImageFormat.Png); }
+            // The real screen: DrawToBitmap leaves the activity list out.
+            Application.DoEvents();
+            using (var bmp = new Bitmap(Width, Height))
+            {
+                using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(Location, Point.Empty, Size);
+                bmp.Save(file, ImageFormat.Png);
+            }
         }
         public void CheckTask(string text) { input.Text = text; StartTask(); }
         public void CheckAsk()
@@ -892,8 +898,7 @@ namespace Freefall
                 form.OnState = null;
                 result = state == "done" ? 0 : 6;
                 form.Shot(Path.Combine(dir, "task.png"));
-                form.CheckAsk();
-                Application.DoEvents();
+                form.CheckAsk(); // Shot above handled every event of the finished task
                 form.Shot(Path.Combine(dir, "confirm.png"));
                 form.CheckQuit();
             };

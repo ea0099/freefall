@@ -62,8 +62,6 @@ try {
 }
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\freefall-windows.exe") -Destination (Join-Path $Stage "bin")
 
-& (Join-Path $Here "..\app\build-app.ps1") -OutDir $Stage
-
 Write-Host "2/4 python.org embeddable Python $PythonVersion, checked and signed"
 $PythonUrl = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip"
 $Archive = Join-Path $Out "python-embed.zip"
@@ -138,6 +136,8 @@ $StdlibZip = $Pth[0].BaseName + ".zip"
 Set-Content -LiteralPath $Pth[0].FullName -Encoding ascii -Value @($StdlibZip, ".", "Lib\site-packages", "import site")
 $SitePackages = Join-Path $PyDir "Lib\site-packages"
 New-Item -ItemType Directory -Force -Path $SitePackages | Out-Null
+
+& (Join-Path $Here "..\app\build-app.ps1") -OutDir $Stage
 
 Write-Host "3/4 brain and its hash-locked dependencies (wheels only)"
 $Want = ($PythonVersion -split '\.')[0..1] -join '.'
