@@ -7,7 +7,9 @@ user profile's ACLs, and every request must carry that token.
 """
 
 import asyncio
+import functools
 import hmac
+import itertools
 import json
 import logging
 import os
@@ -61,6 +63,10 @@ class Hub:
         # confirmations, the Live provider). Every other session can only
         # make them stricter than the brain's own config.
         self._owner_token = owner_token
+        # Task ids for every session of this brain: a reconnect starts a new
+        # session but never reuses an id, so an MCP client polling an id from
+        # before it gets "unknown task", not a newer task (public #1039).
+        self.task_ids = functools.partial(next, itertools.count(1))
 
     def is_owner(self, data) -> bool:
         presented = data.pop("owner_token", None)
@@ -73,7 +79,7 @@ class Hub:
         if ws.request.path != "/v1/session":
             await ws.close(1008, "expected /v1/session")
             return
-        s = Session(self.cfg, ws)
+        s = Session(self.cfg, ws, task_ids=self.task_ids)
         try:
             async with asyncio.timeout(10):
                 raw = await ws.recv()

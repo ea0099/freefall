@@ -213,7 +213,7 @@ MAX_TALK_S = 120
 
 
 class Session:
-    def __init__(self, cfg, ws=None):
+    def __init__(self, cfg, ws=None, task_ids=None):
         self.ws = ws
         self.local = ws is None
         self.cfg = cfg
@@ -221,7 +221,9 @@ class Session:
         self.clock = SessionClock()
         self.ring = FrameRing(cfg.ring_size)
         self._validated_jpeg: tuple[bytes, int, int] | None = None
-        self.tasks = TaskStore()
+        # task_ids: the brain's counter, shared by every session (Hub), so an
+        # id is never reused after a reconnect (public #1039).
+        self.tasks = TaskStore(next_id=task_ids)
         self.mode = "dry-run"
         self.modes = {"dry-run"}
         self.consent = False
@@ -1460,7 +1462,12 @@ class Session:
             case "tasks":
                 return [self.describe(t) for t in self.tasks.list()]
             case "task_status":
-                return self.describe(self.tasks.get(args["id"]))
+                t = self.tasks.get(args["id"])
+                if t is None:
+                    # Ids are unique per brain, so this is an id from an
+                    # earlier app session (or none at all): never another task.
+                    raise ValueError("unknown task: not started in this app session")
+                return self.describe(t)
             case "set_mode":
                 self.idle()
                 self.validate_mode(args["mode"])

@@ -138,6 +138,21 @@ public final class Executor {
 
     /// The frontmost app's pid: where drive-mode key events land.
     public var frontmostPID: () -> pid_t? = { Apps.frontmost?.processIdentifier }
+    /// Private mode: the process instance capture is bound to (the app the
+    /// user shares). The session sets it; nil falls back to the target app
+    /// by name, taken once per command.
+    public var boundTarget: () -> ProcessIdentity? = { nil }
+    /// The process instance is still the one running under its pid.
+    public var targetAlive: (ProcessIdentity) -> Bool = { ProcessIdentity.stillBound($0, current: ProcessIdentity.of($0.pid)) }
+
+    func keyTarget() -> ProcessIdentity? {
+        if let bound = boundTarget() { return bound }
+        return targetApp.flatMap { Apps.find($0)?.processIdentifier }.flatMap { ProcessIdentity.of($0) }
+    }
+
+    struct TargetLeftFront: Error {}
+    static let keysOffTarget = "target_not_front: the shared app is not in front; keys would reach another app"
+    static let targetChanged = "target_changed: the shared app left the front while typing; stopped and released held keys"
     /// How long drive mode waits for the target to come forward after a click.
     public var frontmostWait: Double = 0.5
     /// How long `axType` polls `AXValue` after an AX write returns success, so
@@ -230,9 +245,28 @@ public final class Executor {
                     return out
                 }
             }
+            // Private mode: HID keys go to whatever app is in front, and focus
+            // can move between the chunks of one long `type`. Each key down
+            // and each typed chunk first checks the bound target is still the
+            // frontmost app; on a change nothing more is typed and held keys
+            // are let go. (Whole-display Drive acts on any app, as before.)
+            var keyGuard: (() -> Bool)?
+            if targetApp != nil, restrictClicksToTarget, planned.contains(where: { $0.kind == .keyDown || $0.kind == .unicode }) {
+                guard let target = keyTarget() else {
+                    return ExecOutcome(ok: false, error: "no_target_app", via: "none", planned: planned, cursor: cursor)
+                }
+                // A click just before may still be bringing it forward: wait
+                // for the first key only, never once anything was typed.
+                guard waitFrontmost(target.pid), targetAlive(target) else {
+                    return ExecOutcome(ok: false, error: Self.keysOffTarget, via: "none", planned: planned, cursor: cursor)
+                }
+                keyGuard = { [unowned self] in self.frontmostPID() == target.pid && self.targetAlive(target) }
+            }
             let t = clock.now()
             do {
-                try postAll(planned, to: .system)
+                try postAll(planned, to: .system, beforeKey: keyGuard)
+            } catch is TargetLeftFront {
+                return ExecOutcome(ok: false, error: Self.targetChanged, via: "hid-events", postedAt: t, planned: planned, cursor: cursor)
             } catch {
                 return ExecOutcome(ok: false, error: "\(error)", via: "hid-events", planned: planned, cursor: cursor)
             }
@@ -242,9 +276,12 @@ public final class Executor {
         }
     }
 
-    func postAll(_ evs: [OSEvent], to target: PostTarget) throws {
+    /// `beforeKey`: checked before each key down and unicode chunk; false
+    /// stops the batch (held keys are released) with `TargetLeftFront`.
+    func postAll(_ evs: [OSEvent], to target: PostTarget, beforeKey: (() -> Bool)? = nil) throws {
         do {
             for e in evs {
+                if let beforeKey, e.kind == .keyDown || e.kind == .unicode, !beforeKey() { throw TargetLeftFront() }
                 try poster.post(e, to: target)
                 if e.kind != .sleep { postedCount += 1 }
                 let at = e.x.flatMap { x in e.y.map { CGPoint(x: x, y: $0) } }

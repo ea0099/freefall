@@ -42,7 +42,7 @@ from ..commands import (
 from ..decide import base as dq
 from ..decide.base import Decider
 from ..open_links import SCHEME
-from ..providers.base import Message, Provider
+from ..providers.base import Message, Provider, unreadable_reply
 from ..redact import error_text
 from ..safety.gate import AX_FOCUS_FAILED, FOCUS_KEYS, MODIFIER_KEYS, SafetyGate, Verdict, leaves_field_at
 from ..safety.acting import acting
@@ -370,6 +370,7 @@ class Brain:
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
         self._model_failed = False  # the last turn ended because the model call failed
+        self._turn_commands = 0  # command lines of the current turn handed to the dispatcher
         self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
@@ -1620,6 +1621,7 @@ class Brain:
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     continue
                 n_cmds += 1
+                self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
                 t = ActionTiming(
                     turn=turn,
                     index=n_cmds,
@@ -2027,6 +2029,7 @@ class Brain:
         await self.ground_target(utterance, self.ring.newest() or first)
         result = RunResult("max_turns")
         turn = 0
+        reread = False  # this turn was already planned again after an unreadable reply (#1060)
         while turn < self.cfg.max_turns:
             if self.killswitch.stopped:
                 result.status = "stopped"
@@ -2067,6 +2070,7 @@ class Brain:
             self._turn_actions, self._repeat_blocked = [], []
             changes0 = getattr(self.ring, "changes", None)
             self._model_failed = False
+            self._turn_commands = 0
             turn_task = asyncio.create_task(self._turn(turn))
             if early is not None:
                 try:
@@ -2089,10 +2093,31 @@ class Brain:
             try:
                 n, stopped = await turn_task
             except Exception as exc:
+                unreadable = self._model_failed and unreadable_reply(exc)
+                if unreadable and not reread and self._turn_commands == 0 and not self.killswitch.stopped:
+                    # Public #1060: the model server could not read the
+                    # reply (Ollama's Qwen tool-call parser) and nothing of
+                    # this turn ran, so planning it once more is safe. Once
+                    # per turn; a second failure ends the run below.
+                    reread = True
+                    self.print(f"model reply unreadable ({error_text(exc, limit=200)}); planning this turn once more")
+                    self._log("turn_retry", turn=turn, error=error_text(exc, limit=500))
+                    self.feedback.append(
+                        "Your last reply could not be read by the model server. Answer in plain command "
+                        "lines only, one per line, with no XML or tool-call markup."
+                    )
+                    turn -= 1  # the same turn again
+                    continue
                 result.status, result.error = "error", error_text(exc)
+                if unreadable and reread:
+                    result.error = (
+                        "the model server could not read the model's reply twice in a row, so the task "
+                        f"stopped ({error_text(exc, limit=200)}). Try again, or pick another model."
+                    )
                 if self._model_failed:
                     result.failed_model = str(getattr(self.provider, "name", "") or "the model")[:80]
                 break
+            reread = False
             result.commands += n
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"

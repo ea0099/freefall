@@ -76,6 +76,8 @@ import Testing
         let e = Executor(mode: .drive, targetApp: "FixtureApp", poster: poster)
         e.frontmostPID = { 999 }
         e.frontmostWait = 0.05
+        e.boundTarget = { ProcessIdentity(pid: 42, startSec: 1, startUsec: 0) }
+        e.targetAlive = { _ in true }
         var clicks = 0
         let out = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axInsert: { nil },
                                     clickCenter: { clicks += 1; return ExecOutcome(ok: true, via: "stub-click") })
@@ -91,6 +93,70 @@ import Testing
         let typed = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axInsert: { nil },
                                       clickCenter: { Issue.record("no click needed"); return ExecOutcome(ok: true, via: "x") })
         #expect(typed.ok && poster.log.contains { $0.0.kind == .unicode && $0.0.text == "Jev" })
+    }
+
+    /// Private Drive: HID keys land on the frontmost app, so a focus change
+    /// between key events or typed chunks must stop the typing there.
+    func privateDrive(front: @escaping () -> pid_t?, alive: @escaping (ProcessIdentity) -> Bool = { _ in true })
+        -> (Executor, RecordingPoster) {
+        let poster = RecordingPoster()
+        let e = Executor(mode: .drive, targetApp: "FixtureApp", poster: poster)
+        e.frontmostPID = front
+        e.frontmostWait = 0
+        e.boundTarget = { ProcessIdentity(pid: 42, startSec: 1, startUsec: 0) }
+        e.targetAlive = alive
+        return (e, poster)
+    }
+
+    @Test func privateDriveTypesNothingWhenTheSharedAppIsNotInFront() {
+        let (e, poster) = privateDrive(front: { 999 })
+        for cmd in [Command.type(text: "my secret"), .press(keys: ["cmd", "v"]), .press(keys: ["return"])] {
+            let out = e.execute(cmd, mapping: nil)
+            #expect(!out.ok && out.error == Executor.keysOffTarget && out.via == "none")
+        }
+        #expect(poster.log.isEmpty && e.postedCount == 0)
+        // A process that took the bound one's place (same pid, restarted) is not the target either.
+        let (r, rec) = privateDrive(front: { 42 }, alive: { _ in false })
+        #expect(r.execute(.type(text: "x"), mapping: nil).error == Executor.keysOffTarget && rec.log.isEmpty)
+    }
+
+    @Test func privateDriveStopsTypingWhenFocusMovesBetweenChunks() {
+        // In front for the first two checks, then another app comes forward.
+        var checks = 0
+        let (e, poster) = privateDrive(front: { checks += 1; return checks <= 2 ? 42 : 999 })
+        let long = String(repeating: "abcdefghij", count: 40)  // several unicode chunks
+        let out = e.execute(.type(text: long), mapping: nil)
+        #expect(!out.ok && out.error == Executor.targetChanged)
+        let typed = poster.log.filter { $0.0.kind == .unicode }.compactMap(\.0.text).joined()
+        #expect(!typed.isEmpty && typed.count < long.count && long.hasPrefix(typed))
+    }
+
+    @Test func privateDriveReleasesHeldKeysWhenTheTargetLeaves() {
+        // cmd goes down while the target is in front; before the next key it is not.
+        var checks = 0
+        let (e, poster) = privateDrive(front: { checks += 1; return checks <= 2 ? 42 : 999 })
+        let out = e.execute(.press(keys: ["cmd", "shift", "q"]), mapping: nil)
+        #expect(!out.ok && out.error == Executor.targetChanged)
+        let downs = poster.log.filter { $0.0.kind == .keyDown }.compactMap(\.0.key)
+        let ups = poster.log.filter { $0.0.kind == .keyUp }.compactMap(\.0.key)
+        #expect(downs == ["cmd"])
+        #expect(ups.contains("cmd") && e.held.isEmpty)  // released, nothing left down
+        #expect(!downs.contains("q"))
+    }
+
+    @Test func privateDriveTypesWhileTheSharedAppStaysInFront() {
+        let (e, poster) = privateDrive(front: { 42 })
+        let out = e.execute(.type(text: "hello"), mapping: nil)
+        #expect(out.ok && out.via == "hid-events")
+        #expect(poster.log.contains { $0.0.kind == .unicode && $0.0.text == "hello" })
+        #expect(poster.log.allSatisfy { $0.1 == .system })
+    }
+
+    @Test func wholeScreenDriveKeepsTypingIntoWhateverIsInFront() {
+        let (e, poster) = privateDrive(front: { 999 })
+        e.restrictClicksToTarget = false  // the whole screen is shared
+        #expect(e.execute(.type(text: "hello"), mapping: nil).ok)
+        #expect(poster.log.contains { $0.0.kind == .unicode })
     }
 
     @Test func fastPathLineNeverFallsBackToAClickAtTheCentre() {
@@ -215,7 +281,10 @@ import Testing
         let hit = ex.execute(.click(x: 150, y: 150, button: .left, count: 1), mapping: m)
         #expect(hit.ok && hit.via == "hid-events")
         #expect(poster.log.map(\.0.kind) == [.mouseMove, .mouseDown, .mouseUp])
-        // Typing has no point and is not affected.
+        // Typing has no point: no window check, only that the target is in front.
+        ex.boundTarget = { ProcessIdentity(pid: 42, startSec: 1, startUsec: 0) }
+        ex.targetAlive = { _ in true }
+        ex.frontmostPID = { 42 }
         #expect(ex.execute(.press(keys: ["a"]), mapping: m).ok)
 
         // Another app's window on top of the target's: the visible part

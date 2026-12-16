@@ -201,6 +201,11 @@ public final class ClientSession {
             return bundle
         }
         executor.targetBrowser = browser
+        // Private Drive types only while the app capture is bound to is in front.
+        executor.boundTarget = { [weak self] in
+            guard let self, self.config.isPrivate else { return nil }
+            return self.capturer?.bound
+        }
         simulation.targetBrowser = browser
         if let s = config.speech { setSpeech(s, key: config.speechKey) }
     }
