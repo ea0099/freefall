@@ -24,12 +24,15 @@ pub mod background;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod launch;
 pub mod uia;
 pub mod winlist;
 
 #[cfg(windows)]
 pub mod win;
 
+use freefall_client_core::app;
+use freefall_client_core::backend::Backends;
 use freefall_client_core::fakes;
 use freefall_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
 
@@ -53,14 +56,21 @@ pub fn disclosure(a: &Args) -> String {
 /// The binary: `--fake` runs the fake backends on any OS; otherwise the real
 /// Windows backends (Windows only).
 pub fn main() -> i32 {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let a = match runner::parse_args(&args) {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Freefall.exe (clients/windows/app) starts this binary with --app, and
+    // adds --drive-consent only after the user said yes to its question.
+    let app = take_flag(&mut args, "--app");
+    let consent = take_flag(&mut args, "--drive-consent") && app;
+    let a = match runner::parse_args_with(&args, consent) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{e}");
             return 2;
         }
     };
+    if app {
+        return runner::exit_code(run_app(&a, consent));
+    }
     let print = |line: String| println!("{line}");
     let result = if a.fake {
         let backends = fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0;
@@ -72,8 +82,40 @@ pub fn main() -> i32 {
     runner::exit_code(result)
 }
 
+fn take_flag(args: &mut Vec<String>, flag: &str) -> bool {
+    let before = args.len();
+    args.retain(|a| a != flag);
+    args.len() != before
+}
+
+/// `--app`: a session that stays open, driven by JSON lines on stdin.
+fn run_app(a: &Args, drive_consent: bool) -> Result<(), String> {
+    let (backends, hooks) = if a.fake {
+        let target = a.private.as_ref().map(|_| FAKE_TARGET);
+        (fakes::backends(target).0, RunHooks::fake())
+    } else {
+        real_parts(a)?
+    };
+    let mut cfg = runner::config(CLIENT_NAME, a, &backends, hooks.target)?;
+    cfg.drive_consent = drive_consent;
+    app::run(
+        cfg,
+        &a.brain,
+        backends,
+        hooks.user_events,
+        app::stdin_lines(),
+        |event| println!("{event}"),
+    )
+}
+
 #[cfg(windows)]
 fn real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
+    let (backends, hooks) = real_parts(a)?;
+    runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
+}
+
+#[cfg(windows)]
+fn real_parts(a: &Args) -> Result<(Backends, RunHooks), String> {
     win::init()?;
     let target = a.private.as_deref().map(win::find_target).transpose()?;
     let backends = win::backends(target, a.mode == freefall_client_core::protocol::Mode::Background)?;
@@ -84,15 +126,16 @@ fn real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
         // The session owns the monitor; the hooks come off when it ends.
         user_events: Box::new(move || monitor.drain()),
     };
-    runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
+    Ok((backends, hooks))
 }
 
 #[cfg(not(windows))]
-fn real(_: &Args, _: impl FnMut(String)) -> Result<(), String> {
-    let _ = RunHooks {
-        target: FAKE_TARGET,
-        user_events: Box::new(Vec::new),
-    };
+fn real(a: &Args, _: impl FnMut(String)) -> Result<(), String> {
+    real_parts(a).map(|_| ())
+}
+
+#[cfg(not(windows))]
+fn real_parts(_: &Args) -> Result<(Backends, RunHooks), String> {
     Err("the real Windows backends run on Windows only; use --fake here".into())
 }
 
@@ -111,6 +154,17 @@ mod tests {
         );
         let private = runner::parse_args(&["--private".to_string(), "notepad".to_string()]).unwrap();
         assert!(disclosure(&private).contains("only the windows of notepad"));
+    }
+
+    #[test]
+    fn drive_needs_the_apps_consent() {
+        let args = || vec!["--mode".to_string(), "drive".to_string()];
+        assert!(runner::parse_args_with(&args(), false).is_err());
+        assert!(runner::parse_args_with(&args(), true).is_ok());
+        let mut with = args();
+        with.push("--app".into());
+        assert!(take_flag(&mut with, "--app") && !take_flag(&mut with, "--app"));
+        assert_eq!(with, args());
     }
 
     #[test]

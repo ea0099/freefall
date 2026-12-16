@@ -62,6 +62,8 @@ try {
 }
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\freefall-windows.exe") -Destination (Join-Path $Stage "bin")
 
+& (Join-Path $Here "..\app\build-app.ps1") -OutDir $Stage
+
 Write-Host "2/4 python.org embeddable Python $PythonVersion, checked and signed"
 $PythonUrl = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip"
 $Archive = Join-Path $Out "python-embed.zip"
@@ -227,7 +229,7 @@ if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
 # What mcp needs of the pruned pywin32 (Job Objects for stdio child processes).
 & $Python -I -B -c "import pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('pywin32 ok')"
 if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
-# The two launchers: freefall.cmd (the Start menu entry) starts the brain
+# The two terminal launchers: freefall.cmd starts the brain
 # through freefall-brain.cmd and asks for tasks. cmd.exe runs them, so no new
 # program ships. Written with CRLF line ends: cmd can miss a `goto` label in a
 # file with LF only, whatever the checkout's line ends are.

@@ -32,6 +32,25 @@ session:
 $env:CARGO_TARGET_DIR = "C:\ft"
 ```
 
+## The app
+
+`app/Freefall.cs` is the window, tray icon, settings and microphone
+(`Freefall.exe`). It starts the brain on a free loopback port and runs
+`freefall-windows.exe --app`, the same client as above with a session that
+stays open and takes JSON lines (`../core/src/app.rs`). All capture, acting and
+safety rules stay in the client.
+
+- Build: `pwsh clients/windows/app/build-app.ps1 -OutDir DIR`, with the C#
+  compiler that is part of Windows. `build-msi.ps1` does it for the MSI.
+- Modes: preview (dry-run, the default), one app in the background, and drive
+  after the user says yes. `--drive-consent` is passed only then.
+- Hold Ctrl+Alt+Space, or the button, to talk. Needs an OpenAI or Gemini key.
+- The agent's own input (`EVENT_TAG`) is dropped by the app window, so it
+  cannot press Allow. The window is left out of captures.
+- Keys are encrypted with DPAPI in `%APPDATA%\Freefall\settings.json`.
+- `Freefall.exe --check DIR` runs an offline preview task and writes a picture
+  of each screen; `check-msi.ps1` runs it on the installed copy.
+
 ## What each part does
 
 | Part | Windows API | Decisions (tested on any OS) |
@@ -109,12 +128,14 @@ above are fully tested on macOS.
 the release client in `bin\` (added to PATH), the python.org Windows
 embeddable Python in `brain\python\` (version and SHA-256 pinned in the
 script), the brain and its dependencies next to it, `freefall-brain.cmd`
-to start it on loopback, and `freefall.cmd`, the Start menu entry.
+to start it on loopback, `freefall.cmd`, a terminal version of the app, and
+`Freefall.exe`, the app window and Start menu entry.
 
 - **What a user sees.** The installer shows the license, its progress and a
   last page that says where Freefall was installed and that it is in the
   Start menu (WiX's UI extension, pinned to the WiX version). The Start menu
-  entry "Freefall" (all users) runs `freefall.cmd`. It first says that the
+  entry "Freefall" (all users) runs `Freefall.exe` (see The app). The terminal
+  version, `freefall.cmd`, stays in the install folder. It first says that the
   Windows preview plans each task and shows what it would do, and does not
   click or type yet. It starts the brain in its own minimized window through
   `freefall-brain.cmd`, unless a brain already answers. It waits up to a

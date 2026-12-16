@@ -7,7 +7,7 @@
   installs the MSI silently and checks:
   - Apps and features lists Freefall (an uninstall entry named Freefall, with
     its version and the uninstall command);
-  - the Start menu entry "Freefall" points at freefall.cmd in the install folder;
+  - the Start menu entry "Freefall" points at Freefall.exe in the install folder;
   - the installed files are there, and the installed brain imports, with the
     parts of pywin32 that mcp uses;
   - removing it takes away the entry, the Start menu entry and the folder.
@@ -62,7 +62,7 @@ if ($Entry.Publisher -ne "Freefall") { throw "Apps and features: publisher '$($E
 if (-not ($Entry.UninstallString -match "MsiExec\.exe")) { throw "Apps and features: no uninstall command ($($Entry.UninstallString))" }
 Write-Host "Apps and features: $($Entry.DisplayName) $($Entry.DisplayVersion)"
 
-foreach ($f in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-windows.exe", "brain\python\python.exe", "LICENSE.txt")) {
+foreach ($f in @("Freefall.exe", "freefall.cmd", "freefall-brain.cmd", "bin\freefall-windows.exe", "brain\python\python.exe", "LICENSE.txt")) {
   if (-not (Test-Path -LiteralPath (Join-Path $InstallDir $f))) { throw "missing after install: $f" }
 }
 # The launchers keep CRLF line ends (cmd can miss a goto label in LF-only files).
@@ -71,13 +71,21 @@ if ($Launcher -match "[^\r]`n") { throw "freefall.cmd was installed with LF-only
 
 if (-not (Test-Path -LiteralPath $Shortcut)) { throw "no Start menu entry at $Shortcut" }
 $Link = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
-$Want = Join-Path $InstallDir "freefall.cmd"
+$Want = Join-Path $InstallDir "Freefall.exe"
 if ($Link.TargetPath -ne $Want) { throw "the Start menu entry points at '$($Link.TargetPath)', expected '$Want'" }
 Write-Host "Start menu: Freefall -> $($Link.TargetPath)"
 
 $Python = Join-Path $InstallDir "brain\python\python.exe"
 & $Python -I -B -c "import freefall.cli, pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('installed brain imports')"
 if ($LASTEXITCODE -ne 0) { throw "the installed brain does not import" }
+
+# The installed app, end to end: it starts the brain and the client and runs a
+# preview task with the offline fake model. Its pictures land next to the MSI.
+$Shots = Join-Path $Logs "app-check"
+$App = Start-Process -FilePath (Join-Path $InstallDir "Freefall.exe") -ArgumentList @("--check", "`"$Shots`"") -PassThru
+if (-not $App.WaitForExit(150000)) { $App.Kill(); throw "the app check did not end" }
+if ($App.ExitCode -ne 0) { throw "the app check failed with $($App.ExitCode) (see Check in clients/windows/app/Freefall.cs)" }
+Write-Host "app: a preview task ran"
 
 Write-Host "uninstall"
 Invoke-Msiexec @("/x", "`"$Msi`"", "/qn", "/norestart", "/l*v", "`"$(Join-Path $Logs 'uninstall.log')`"")

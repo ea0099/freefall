@@ -50,6 +50,9 @@ pub trait Accessibility {
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String>;
 }
 
+/// A client, or a mode, that cannot launch anything.
+pub const NO_LAUNCHER: &str = "bad_command: this client cannot open apps or folders yet";
+
 pub trait Input {
     /// `input_backend` in session.create.
     fn name(&self) -> &'static str;
@@ -61,6 +64,11 @@ pub trait Input {
         mode: Mode,
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String>;
+    /// Launch or bring forward an app, or open a web link, by name (drive
+    /// mode only). Returns `observed.via`.
+    fn open(&mut self, _name: &str) -> Result<&'static str, String> {
+        Err(NO_LAUNCHER.into())
+    }
     /// Keys and buttons the agent holds down now (`plan::Held::names`). A
     /// backend that posts system input tracks them, leaves them out of its
     /// "user holds a modifier" check, and lets go of them in `release_all`.

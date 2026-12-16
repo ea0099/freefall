@@ -18,10 +18,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
     KEYBDINPUT, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VkKeyScanExW,
 };
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
-    PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
+    PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNORMAL,
+    WindowFromPoint,
 };
+use windows::core::{HSTRING, w};
 
 use super::{monitor, probe};
 use crate::background::{self, Msg};
@@ -275,6 +278,17 @@ impl Input for WinInput {
         "win32"
     }
 
+    fn open(&mut self, name: &str) -> Result<&'static str, String> {
+        let target = crate::launch::resolve(name, &crate::launch::start_menu())
+            .ok_or_else(|| format!("bad_command: cannot open {name:?}"))?;
+        // SAFETY: both strings live through the call; no window, arguments or folder.
+        let code = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(target), None, None, SW_SHOWNORMAL) };
+        // Over 32 means it started (the documented success test).
+        if code.0 as usize <= 32 {
+            return Err(format!("bad_command: Windows could not open {name:?}"));
+        }
+        Ok("hid-events")
+    }
     fn post(
         &mut self,
         events: &[PlannedEvent],

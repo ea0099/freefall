@@ -30,6 +30,12 @@ pub struct Args {
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
+    parse_args_with(args, false)
+}
+
+/// [`parse_args`] for an app: `drive_consent` is the user's own yes to drive
+/// mode, which only an app with a consent screen can collect.
+pub fn parse_args_with(args: &[String], drive_consent: bool) -> Result<Args, String> {
     let mut a = Args {
         brain: DEFAULT_BRAIN_URL.into(),
         text: None,
@@ -52,7 +58,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    // TODO(drive): drive stays refused until (1) a consent flow exists and
+    // TODO(drive): without an app's consent drive stays refused until (1) a consent flow exists and
     // (2) the drive fixes from the #55 review have run on a real Windows
     // desktop: held keys left out of the modifier guard and released on Esc
     // twice, takeover, a cut-short SendInput and exit (plan::Held,
@@ -60,7 +66,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     // (Client::poll_user before every command); drive points and keys
     // refused outside the target in Private mode (keys::require_on_target).
     // All are built and tested with fakes; none has run on Windows yet.
-    if a.mode == Mode::Drive {
+    if a.mode == Mode::Drive && !drive_consent {
         return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
     }
     if a.text.as_ref().is_some_and(|text| text.trim().is_empty()) {
@@ -152,6 +158,31 @@ pub fn run_with(client_name: &str, a: &Args, backends: Backends, hooks: RunHooks
     Ok(lines)
 }
 
+/// The session settings `a` asks for; Private mode picks its display once.
+pub fn config(client_name: &str, a: &Args, backends: &Backends, target: TargetBinding) -> Result<ClientConfig, String> {
+    let mut cfg = ClientConfig::new(client_name);
+    cfg.mode = a.mode;
+    if let Some(name) = &a.private {
+        // Select once. Capture still checks the bound instance on every frame.
+        let display = if cfg.platform.as_deref() == Some("windows") {
+            match backends.capture.displays().as_slice() {
+                [] => return Err("no display".into()),
+                [only] => only.id,
+                displays => private_display(target, displays, &backends.capture.windows())
+                    .ok_or_else(|| format!("no visible window of {name:?} on any display"))?,
+            }
+        } else {
+            1
+        };
+        cfg.scope = CaptureScope::Private {
+            display,
+            binding: target,
+            name: name.clone(),
+        };
+    }
+    Ok(cfg)
+}
+
 /// [`run_with`] that hands each line to `output` as it comes, so command
 /// results and replies stay visible even when the task fails.
 pub fn run_with_output(
@@ -165,26 +196,7 @@ pub fn run_with_output(
     if a.text.is_some() && a.seconds == 0 {
         return Err(TASK_TIMEOUT.into());
     }
-    let mut cfg = ClientConfig::new(client_name);
-    cfg.mode = a.mode;
-    if let Some(name) = &a.private {
-        // Select once. Capture still checks the bound instance on every frame.
-        let display = if cfg.platform.as_deref() == Some("windows") {
-            match backends.capture.displays().as_slice() {
-                [] => return Err("no display".into()),
-                [only] => only.id,
-                displays => private_display(hooks.target, displays, &backends.capture.windows())
-                    .ok_or_else(|| format!("no visible window of {name:?} on any display"))?,
-            }
-        } else {
-            1
-        };
-        cfg.scope = CaptureScope::Private {
-            display,
-            binding: hooks.target,
-            name: name.clone(),
-        };
-    }
+    let cfg = config(client_name, a, &backends, hooks.target)?;
     let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, backends);
     c.set_user_monitor(hooks.user_events);
